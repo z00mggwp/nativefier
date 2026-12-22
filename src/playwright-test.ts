@@ -157,7 +157,7 @@ describe('Application launch', () => {
     const mainWindow = (await spawnApp()) as Page;
     await mainWindow.waitForLoadState('domcontentloaded');
     expect(app.windows()).toHaveLength(1);
-    expect(await mainWindow.title()).toBe('Test Site');
+    expect(await mainWindow.title()).toBe('TestSite');
   });
 
   test('can inject some CSS', async () => {
@@ -348,15 +348,19 @@ describe('Application launch', () => {
       basicAuthUsername: 'userbad',
       basicAuthPassword: 'passbad',
     })) as Page;
-    await mainWindow.waitForLoadState('networkidle');
+
+    // The saved password is refused, so the app has to ask for another one
+    const deadline = Date.now() + 10000;
+    while (app.windows().length < 2 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    expect(app.windows()).toHaveLength(2);
+    expect(site.logins()).toBeLessThanOrEqual(3);
 
     const documentText = await mainWindow.evaluate<string>(
       'document.documentElement.innerText',
     );
-
     expect(documentText).not.toContain('Success');
-
-    expect(documentText).toContain('Failure');
   });
 
   test('basic auth without pre-providing', async () => {

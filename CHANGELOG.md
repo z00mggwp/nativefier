@@ -16,6 +16,7 @@
 
   **Fixed**
   * Empty windows (`about:blank`) that a site fills later stay connected with the site
+  * A wrong `--basic-auth-password` was sent again and again without end. Now the app asks for another one
   * Zooming out too far does not cause an error any more
   * "Copy as Plain Text" uses what is selected, and not what was copied before
 

@@ -27,8 +27,11 @@ function icon(): Buffer {
 export async function startTestSite(): Promise<{
   url: string;
   stop: () => void;
+  /** How often a wrong name or password was sent */
+  logins: () => number;
 }> {
   const picture = icon();
+  let refused = 0;
   const server = http.createServer((request, response) => {
     const { pathname } = new URL(request.url ?? '/', 'http://localhost');
     if (pathname === '/icon.png') {
@@ -40,6 +43,9 @@ export async function startTestSite(): Promise<{
     if (pathname === '/login') {
       const expected = `Basic ${Buffer.from('user:pass').toString('base64')}`;
       if (request.headers.authorization !== expected) {
+        if (request.headers.authorization) {
+          refused++;
+        }
         response.statusCode = 401;
         response.setHeader('WWW-Authenticate', 'Basic realm="test"');
         response.end('<title>Failure</title><p>Failure</p>');
@@ -48,13 +54,14 @@ export async function startTestSite(): Promise<{
       response.end('<title>Success</title><p>Success</p>');
       return;
     }
-    response.end(page(pathname === '/pricing' ? 'Pricing' : 'Test Site'));
+    response.end(page(pathname === '/pricing' ? 'Pricing' : 'TestSite'));
   });
   await new Promise<void>((resolve) => {
     server.listen(0, '127.0.0.1', () => resolve());
   });
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/`,
+    logins: (): number => refused,
     stop: (): void => {
       server.closeAllConnections();
       server.close();
