@@ -51,7 +51,7 @@ what you need to know to get started hacking on Nativefier.
 First, clone the project:
 
 ```bash
-git clone https://github.com/nativefier/nativefier.git
+git clone https://github.com/z00mggwp/nativefier.git
 cd nativefier
 ```
 
@@ -185,7 +185,7 @@ in release notes by prefixing their line with **[BREAKING]**.
 
 ### Triage
 
-These are the guidelines we (try to) follow when triaging [issues](https://github.com/nativefier/nativefier/issues):
+These are the guidelines we (try to) follow when triaging [issues](https://github.com/z00mggwp/nativefier/issues):
 
 1. Do your best to conciliate **empathy & efficiency, and keep your cool**.
    It’s not always easy 😄😬😭🤬. Get away from triaging if you feel grouchy.

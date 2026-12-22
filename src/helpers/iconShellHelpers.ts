@@ -1,8 +1,10 @@
+import * as fs from 'fs';
 import * as path from 'path';
 import { spawnSync } from 'child_process';
 
 import { isWindows, isOSX, getTempDir } from './helpers';
 import * as log from 'loglevel';
+import { pngToIco } from './pngToIco';
 
 const SCRIPT_PATHS = {
   singleIco: path.join(__dirname, '../..', 'icon-scripts/singleIco'),
@@ -68,6 +70,16 @@ export function convertToPng(icoSrc: string): string {
 }
 
 export function convertToIco(icoSrc: string): string {
+  if (path.extname(icoSrc).toLowerCase() === '.png') {
+    const destination = path.join(getTempDir('iconconv'), 'icon.ico');
+    try {
+      fs.writeFileSync(destination, pngToIco(fs.readFileSync(icoSrc)));
+      return destination;
+    } catch (err: unknown) {
+      log.debug('Built-in icon conversion failed, trying ImageMagick', err);
+    }
+  }
+
   return iconShellHelper(
     SCRIPT_PATHS.convertToIco,
     icoSrc,

@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Builds apps with the installed package, looks at the results and starts one. Used by CI.
+set -euo pipefail
+url=https://example.com
+icon="$PWD/source/.github/dock-screenshot.png"
+mkdir -p out
+
+echo "== For this system"
+nativefier --name "Try It" --icon "$icon" "$url" out
+ls out out/*
+
+if [ "$RUNNER_OS" != Windows ]; then
+  echo "== For Windows, without Wine"
+  nativefier --platform windows --arch x64 --name "Try Windows" --icon "$icon" "$url" out
+fi
+exe=$(ls out/*win32*/*.exe | head -1)
+icons=$(ls out/*win32*/resources/app/icon.ico)
+node -e '
+  const fs = require("fs");
+  const exe = fs.readFileSync(process.argv[1]);
+  const ico = fs.readFileSync(process.argv[2]);
+  const n = ico.readUInt16LE(4);
+  let found = 0;
+  for (let i = 0; i < n; i++) {
+    const at = 6 + 16 * i, from = ico.readUInt32LE(at + 12);
+    if (exe.includes(ico.subarray(from, from + ico.readUInt32LE(at + 8)))) found++;
+  }
+  console.log(`${found} of ${n} icon sizes are in the program`);
+  const name = Buffer.from(/Try (It|Windows)/.exec(process.argv[1])[0], "utf16le");
+  if (!n || found !== n || !exe.includes(name)) throw new Error("The icon or the name is missing in the program");
+' "$exe" "$icons"
+
+if [ "$RUNNER_OS" = Linux ]; then
+  echo "== Start it from the shortcut"
+  cd out/*linux*
+  ./create-shortcut.sh
+  desktop=$(ls "$HOME"/.local/share/applications/*.desktop)
+  cat "$desktop"
+  sudo apt-get -qq install -y desktop-file-utils x11-utils xvfb > /dev/null
+  desktop-file-validate "$desktop"
+  sudo chown root chrome-sandbox && sudo chmod 4755 chrome-sandbox
+  class=$(sed -n 's/^StartupWMClass=//p' "$desktop")
+  program=$(sed -n 's/^Exec="\(.*\)" %U$/\1/p' "$desktop")
+  export program class
+  xvfb-run -a bash -c '
+    "$program" & pid=$!
+    for _ in $(seq 40); do
+      sleep 1
+      if xwininfo -root -tree | grep -i "example domain"; then
+        id=$(xwininfo -root -tree | grep -i "example domain" | head -1 | awk "{print \$1}")
+        xprop -id "$id" WM_CLASS
+        xprop -id "$id" WM_CLASS | grep -q "\"$class\"" && ok=1
+        break
+      fi
+    done
+    kill $pid || true
+    [ "${ok:-}" = 1 ]
+  '
+fi
+echo "All good"

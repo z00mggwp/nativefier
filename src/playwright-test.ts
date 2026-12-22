@@ -1,5 +1,7 @@
-import { once } from 'events';
+import { EventEmitter, once } from 'events';
 import * as fs from 'fs';
+import * as http from 'http';
+import { AddressInfo } from 'net';
 import * as path from 'path';
 
 import { Shell } from 'electron';
@@ -184,7 +186,7 @@ describe('Application launch', () => {
       true,
     )) as Page;
     const [dialogPromise] = (await once(
-      mainWindow,
+      mainWindow as unknown as EventEmitter,
       'dialog',
     )) as unknown as Promise<Dialog>[];
     // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
@@ -401,6 +403,181 @@ describe('Application launch', () => {
     expect(documentText).toContain('Success');
 
     expect(documentText).not.toContain('Failure');
+  });
+});
+
+describe('Features, with a page of our own', () => {
+  jest.setTimeout(60000);
+  let server: http.Server;
+  let url: string;
+  let app: ElectronApplication | undefined;
+  const userData = getTempDir('user-data');
+
+  const start = async (): Promise<Page> => {
+    const main = path.join(__dirname, '..', 'app', 'lib', 'main.js');
+    app = await _electron.launch({
+      args: [
+        ...(isLinux() ? ['--no-sandbox'] : []),
+        `--user-data-dir=${userData}`,
+        main,
+      ],
+      env: {
+        ...(process.env as Record<string, string>),
+        PLAYWRIGHT_TEST: '1',
+        PLAYWRIGHT_CONFIG: JSON.stringify({ targetUrl: url }),
+      },
+    });
+    const page = await app.firstWindow();
+    await page.waitForSelector('#ready', { state: 'attached' });
+    return page;
+  };
+
+  const until = async <T>(
+    read: () => Promise<T>,
+    good: (value: T) => boolean,
+  ): Promise<T> => {
+    let value = await read();
+    for (let i = 0; i < 50 && !good(value); i++) {
+      await sleep(100);
+      value = await read();
+    }
+    return value;
+  };
+
+  beforeAll(async () => {
+    server = http.createServer((_request, response) => {
+      response.setHeader('Content-Type', 'text/html');
+      response.end(
+        '<title>Test</title><p>pear apple pear APPLE apple</p><i id="ready"></i>',
+      );
+    });
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', () => resolve());
+    });
+    url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+  });
+  afterEach(async () => {
+    await app?.close();
+    app = undefined;
+  });
+  afterAll(() => {
+    server.close();
+  });
+
+  test('the search field finds text, counts and closes', async () => {
+    await start();
+    const open = (): Promise<void> =>
+      (app as ElectronApplication).evaluate(({ BrowserWindow, Menu }) => {
+        const edit =
+          Menu.getApplicationMenu()?.items[
+            process.platform === 'darwin' ? 1 : 0
+          ];
+        const find = edit?.submenu?.items.find((x) => x.label === 'Find...');
+        find?.click({}, BrowserWindow.getAllWindows()[0]);
+      });
+    const inBar = (code: string): Promise<string> =>
+      (app as ElectronApplication).evaluate(async ({ webContents }, script) => {
+        const bar = webContents
+          .getAllWebContents()
+          .find((x) => x.getURL().endsWith('/find.html'));
+        return bar ? String(await bar.executeJavaScript(script)) : 'no bar';
+      }, code);
+    const count = 'document.getElementById("count").textContent';
+
+    await open();
+    await until(
+      () => inBar('document.readyState'),
+      (x) => x === 'complete',
+    );
+    await inBar(
+      'text.value = "apple"; text.dispatchEvent(new Event("input")); 1',
+    );
+    expect(
+      await until(
+        () => inBar(count),
+        (x) => x === '1/3',
+      ),
+    ).toBe('1/3');
+    await inBar('document.getElementById("next").click(); 1');
+    expect(
+      await until(
+        () => inBar(count),
+        (x) => x === '2/3',
+      ),
+    ).toBe('2/3');
+    await inBar('document.getElementById("close").click(); 1').catch(
+      () => undefined, // it may be gone before it can answer
+    );
+    expect(
+      await until(
+        () => inBar('1'),
+        (x) => x === 'no bar',
+      ),
+    ).toBe('no bar');
+  });
+
+  test('a page can fill the empty window that it opens', async () => {
+    const page = await start();
+    const popup = (app as ElectronApplication).waitForEvent('window');
+    const opened = await page.evaluate(() => {
+      const child = window.open('about:blank');
+      child?.document.write('<b id="filled">hello</b>');
+      return child !== null;
+    });
+    expect(opened).toBe(true);
+    const window2 = await popup;
+    expect(await window2.textContent('#filled')).toBe('hello');
+    // Our own setup has to be there too, or notifications and the like are missing
+    await page.evaluate((to) => {
+      window.open('about:blank', 'second')?.location.replace(to);
+    }, url);
+    expect(
+      await until(
+        () =>
+          Promise.resolve(
+            (app as ElectronApplication)
+              .windows()
+              .filter((x) => x.url() === url).length,
+          ),
+        (x) => x === 2,
+      ),
+    ).toBe(2);
+  });
+
+  test('the mouse wheel zooms, and never down to nothing', async () => {
+    await start();
+    const zoom = await (app as ElectronApplication).evaluate(
+      ({ BrowserWindow }) => {
+        const contents = BrowserWindow.getAllWindows()[0].webContents;
+        const seen = [];
+        contents.emit('zoom-changed', {}, 'in');
+        seen.push(contents.zoomFactor);
+        for (let i = 0; i < 30; i++) {
+          contents.emit('zoom-changed', {}, 'out');
+        }
+        seen.push(contents.zoomFactor);
+        return seen;
+      },
+    );
+    expect(zoom[0]).toBeCloseTo(1.1);
+    expect(zoom[1]).toBeCloseTo(0.25);
+  });
+
+  test('the window opens where it was closed', async () => {
+    await start();
+    const wanted = { x: 90, y: 70, width: 700, height: 500 };
+    await (app as ElectronApplication).evaluate(({ BrowserWindow }, bounds) => {
+      BrowserWindow.getAllWindows()[0].setBounds(bounds);
+    }, wanted);
+    await sleep(500);
+    await app?.close();
+    await start();
+    const bounds = await (app as ElectronApplication).evaluate(
+      ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getBounds(),
+    );
+    expect(Math.abs(bounds.x - wanted.x)).toBeLessThan(3);
+    expect(Math.abs(bounds.y - wanted.y)).toBeLessThan(3);
+    expect(bounds.width).toBe(wanted.width);
   });
 });
 

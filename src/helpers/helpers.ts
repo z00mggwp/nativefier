@@ -23,10 +23,6 @@ export type DownloadResult = {
 
 type ProcessEnvs = Record<string, unknown>;
 
-export function hasWine(): boolean {
-  return hasbin.sync('wine');
-}
-
 // I tried to place this (and the other is* functions) in
 // a new shared helpers, but alas eslint gets real confused
 // about the type signatures and thinks they're all any.
@@ -93,7 +89,6 @@ export function getAllowedIconFormats(platform: string): string[] {
   const hasIconUtil = hasbin.sync('iconutil');
 
   const pngToIcns = hasConvert && hasIconUtil;
-  const pngToIco = hasConvert;
   const icoToIcns = pngToIcns && hasIdentify;
   const icoToPng = hasConvert;
 
@@ -113,7 +108,7 @@ export function getAllowedIconFormats(platform: string): string[] {
         formats.push('.png');
         break;
       case 'win32':
-        formats.push('.ico');
+        formats.push('.ico', '.png');
         break;
       default:
         throw new Error(`Unknown platform ${platform}`);
@@ -146,9 +141,7 @@ export function getAllowedIconFormats(platform: string): string[] {
       break;
     case 'win32':
       formats.push('.ico');
-      if (pngToIco) {
-        formats.push('.png');
-      }
+      formats.push('.png');
       if (icnsToIco) {
         formats.push('.icns');
       }

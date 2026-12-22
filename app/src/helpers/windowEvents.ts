@@ -9,12 +9,12 @@ import {
 import { linkIsInternal, nativeTabsSupported, openExternal } from './helpers';
 import * as log from './loggingHelper';
 import {
-  createAboutBlankWindow,
   createNewTab,
   injectCSS,
   sendParamsOnDidFinishLoad,
   setProxyRules,
   showNavigationBlockedMessage,
+  zoomWithWheel,
 } from './windowHelpers';
 import { WindowOptions } from '../../../shared/src/options/model';
 
@@ -26,24 +26,17 @@ export function onNewWindow(
   options: WindowOptions,
   setupWindow: (options: WindowOptions, window: BrowserWindow) => void,
   details: HandlerDetails,
-  parent?: BrowserWindow,
 ): NewWindowHandlerResult {
   log.debug('onNewWindow', {
     details,
   });
-  return onNewWindowHelper(
-    options,
-    setupWindow,
-    details,
-    nativeTabsSupported() ? undefined : parent,
-  );
+  return onNewWindowHelper(options, setupWindow, details);
 }
 
 export function onNewWindowHelper(
   options: WindowOptions,
   setupWindow: (options: WindowOptions, window: BrowserWindow) => void,
   details: HandlerDetails,
-  parent?: BrowserWindow,
 ): NewWindowHandlerResult {
   log.debug('onNewWindowHelper', {
     options,
@@ -78,18 +71,10 @@ export function onNewWindowHelper(
         return { action: 'deny' };
       }
     }
-    // Normally the following would be:
-    // if (urlToGo.startsWith('about:blank'))...
-    // But due to a bug we resolved in https://github.com/nativefier/nativefier/issues/1197
-    // Some sites use about:blank#something to use as placeholder windows to fill
-    // with content via JavaScript. So we'll stay specific for now...
-    else if (['about:blank', 'about:blank#blocked'].includes(details.url)) {
-      createAboutBlankWindow(
-        options,
-        setupWindow,
-        nativeTabsSupported() ? undefined : parent,
-      );
-      return { action: 'deny' };
+    // Sites open an empty window first and then fill it or send it to an address,
+    // so they need the real window that window.open() gives them.
+    else if (details.url.split('#')[0] === 'about:blank') {
+      return { action: 'allow' };
     } else if (nativeTabsSupported()) {
       createNewTab(
         options,
@@ -184,5 +169,25 @@ export function setupNativefierWindow(
   });
   window.webContents.on('will-prevent-unload', onWillPreventUnload);
 
+  // Windows that the page has opened itself, see onNewWindowHelper
+  window.webContents.on('did-create-window', (child) =>
+    setupChildWindow(options, child),
+  );
+  zoomWithWheel(window.webContents);
+
   sendParamsOnDidFinishLoad(options, window);
+}
+
+function setupChildWindow(options: WindowOptions, child: BrowserWindow): void {
+  setupNativefierWindow(options, child);
+  child.webContents.setWindowOpenHandler((details: HandlerDetails) =>
+    onNewWindow(options, setupNativefierWindow, details),
+  );
+  child.webContents.on('will-navigate', (event) => {
+    const url = child.webContents.getURL();
+    // It was only opened to go somewhere else, and that opens in the browser
+    if (event.defaultPrevented && (!url || url === 'about:blank')) {
+      child.close();
+    }
+  });
 }
