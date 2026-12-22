@@ -11,15 +11,17 @@ app.whenReady().then(async () => {
     plain: {},
     noIsolation: { contextIsolation: false },
     noSandbox: { sandbox: false },
+    noSandboxOverride: { sandbox: false, override: { sandbox: false } },
+    noSandboxOverrideFull: { sandbox: false, contextIsolation: false, preload, override: { sandbox: false, contextIsolation: false, preload } },
     both: { contextIsolation: false, sandbox: false },
     bothPlugins: { contextIsolation: false, sandbox: false, plugins: true },
     bothPreload: { contextIsolation: false, sandbox: false, preload },
     all: { contextIsolation: false, sandbox: false, preload, plugins: true, nodeIntegration: false, webSecurity: true, zoomFactor: 1 },
   };
-  for (const [name, webPreferences] of Object.entries(cases)) {
+  for (const [name, { override, ...webPreferences }] of Object.entries(cases)) {
     for (const gesture of [false, true]) {
       const w = new BrowserWindow({ webPreferences });
-      w.webContents.setWindowOpenHandler(() => ({ action: 'allow' }));
+      w.webContents.setWindowOpenHandler(() => (override ? { action: 'allow', overrideBrowserWindowOptions: { webPreferences: override } } : { action: 'allow' }));
       let made = 0;
       w.webContents.on('did-create-window', () => made++);
       await w.loadURL(url);
