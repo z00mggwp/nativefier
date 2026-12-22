@@ -22,6 +22,14 @@ type NewWindowHandlerResult = ReturnType<
   Parameters<WebContents['setWindowOpenHandler']>[0]
 >;
 
+// Electron puts a new window in a sandbox unless it is told otherwise, also when the window
+// that opens it has none. The two are then in different processes, and window.open() returns
+// null to the page, which breaks many sign-in windows.
+const ALLOW_POPUP: NewWindowHandlerResult = {
+  action: 'allow',
+  overrideBrowserWindowOptions: { webPreferences: { sandbox: false } },
+};
+
 export function onNewWindow(
   options: WindowOptions,
   setupWindow: (options: WindowOptions, window: BrowserWindow) => void,
@@ -74,7 +82,7 @@ export function onNewWindowHelper(
     // Sites open an empty window first and then fill it or send it to an address,
     // so they need the real window that window.open() gives them.
     else if (details.url.split('#')[0] === 'about:blank') {
-      return { action: 'allow' };
+      return ALLOW_POPUP;
     } else if (nativeTabsSupported()) {
       createNewTab(
         options,
@@ -84,7 +92,7 @@ export function onNewWindowHelper(
       );
       return { action: 'deny' };
     }
-    return { action: 'allow' };
+    return ALLOW_POPUP;
   } catch (err: unknown) {
     return { action: 'deny' };
   }
