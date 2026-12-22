@@ -9,4 +9,4 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: npm ci --no-fund
-      - run: DEBUG_MAIN=1 xvfb-run -a npx jest --coverage=false --testRegex=playwright-test -t "empty window"
+      - run: xvfb-run -a npx electron --no-sandbox .github/popup.js

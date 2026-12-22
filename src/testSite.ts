@@ -55,7 +55,7 @@ export async function startTestSite(): Promise<{
   });
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/`,
-    stop: () => {
+    stop: (): void => {
       server.closeAllConnections();
       server.close();
     },
