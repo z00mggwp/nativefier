@@ -1,0 +1,12 @@
+name: debug
+on: { push: { branches: [work] } }
+env: { PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1 }
+jobs:
+  popup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci --no-fund
+      - run: DEBUG_MAIN=1 xvfb-run -a npx jest --coverage=false --testRegex=playwright-test -t "empty window"

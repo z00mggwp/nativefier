@@ -1,7 +1,5 @@
 import { EventEmitter, once } from 'events';
 import * as fs from 'fs';
-import * as http from 'http';
-import { AddressInfo } from 'net';
 import * as path from 'path';
 
 import { Shell } from 'electron';
@@ -14,7 +12,14 @@ import {
 } from 'playwright';
 
 import { getTempDir, isLinux } from './helpers/helpers';
+import { startTestSite } from './testSite';
 import { NativefierOptions } from '../shared/src/options/model';
+
+let site: Awaited<ReturnType<typeof startTestSite>>;
+beforeAll(async () => {
+  site = await startTestSite();
+});
+afterAll(() => site.stop());
 
 const INJECT_DIR = path.join(__dirname, '..', 'app', 'inject');
 
@@ -37,9 +42,10 @@ describe('Application launch', () => {
   let appClosed = true;
 
   const appMainJSPath = path.join(__dirname, '..', 'app', 'lib', 'main.js');
-  const DEFAULT_CONFIG: NativefierOptions = {
-    targetUrl: 'https://npmjs.com',
-  };
+  let DEFAULT_CONFIG: NativefierOptions;
+  beforeAll(() => {
+    DEFAULT_CONFIG = { targetUrl: site.url };
+  });
 
   const logFileDir = getTempDir('playwright');
 
@@ -79,6 +85,7 @@ describe('Application launch', () => {
         ? ['--no-sandbox', '--disable-setuid-sandbox', appMainJSPath]
         : [appMainJSPath],
       env: {
+        ...(process.env as Record<string, string>),
         LOG_FILE_DIR: logFileDir,
         PLAYWRIGHT_TEST: '1',
         PLAYWRIGHT_CONFIG: JSON.stringify({
@@ -150,7 +157,7 @@ describe('Application launch', () => {
     const mainWindow = (await spawnApp()) as Page;
     await mainWindow.waitForLoadState('domcontentloaded');
     expect(app.windows()).toHaveLength(1);
-    expect(await mainWindow.title()).toBe('npm');
+    expect(await mainWindow.title()).toBe('Test Site');
   });
 
   test('can inject some CSS', async () => {
@@ -166,7 +173,7 @@ describe('Application launch', () => {
     );
     expect(headerStyle.backgroundColor).toBe(fuschia);
 
-    await mainWindow.click('#nav-pricing-link');
+    await mainWindow.click('#internal');
     await mainWindow.waitForLoadState('domcontentloaded');
     const headerStylePostNavigate = await mainWindow.$eval('header', (el) =>
       window.getComputedStyle(el),
@@ -198,7 +205,7 @@ describe('Application launch', () => {
   test('can open internal links', async () => {
     const mainWindow = (await spawnApp()) as Page;
     await mainWindow.waitForLoadState('domcontentloaded');
-    await mainWindow.click('#nav-pricing-link');
+    await mainWindow.click('#internal');
     await mainWindow.waitForLoadState('domcontentloaded');
     expect(app.windows()).toHaveLength(1);
   });
@@ -221,17 +228,13 @@ describe('Application launch', () => {
     });
 
     // Click, but don't await it - Playwright waits for stuff that does not happen when Electron does openExternal.
-    mainWindow
-      .click('#footer > div:nth-child(2) > ul > li:nth-child(2) > a')
-      .catch((err: unknown) => {
-        expect(err).toBeUndefined();
-      });
+    mainWindow.click('#external').catch((err: unknown) => {
+      expect(err).toBeUndefined();
+    });
 
     // Go pull out our value returned by our hacky global promise
     const openExternalUrl = await app.evaluate('process.openExternalPromise');
-    expect(openExternalUrl).not.toBe('https://www.npmjs.com/');
-
-    expect(openExternalUrl).not.toBe(DEFAULT_CONFIG.targetUrl);
+    expect(openExternalUrl).toBe('https://example.com/outside');
   });
 
   // Currently disabled. Playwright doesn't seem to support app keypress events for menu shortcuts.
@@ -279,7 +282,7 @@ describe('Application launch', () => {
     await mainWindow.waitForLoadState('domcontentloaded');
 
     await Promise.all([
-      mainWindow.click('#nav-pricing-link'),
+      mainWindow.click('#internal'),
       mainWindow.waitForNavigation({ waitUntil: 'domcontentloaded' }),
     ]);
 
@@ -324,7 +327,7 @@ describe('Application launch', () => {
 
   test('basic auth', async () => {
     const mainWindow = (await spawnApp({
-      targetUrl: 'https://authenticationtest.com/HTTPAuth/',
+      targetUrl: `${site.url}login`,
       basicAuthUsername: 'user',
       basicAuthPassword: 'pass',
     })) as Page;
@@ -341,7 +344,7 @@ describe('Application launch', () => {
 
   test('basic auth - bad login', async () => {
     const mainWindow = (await spawnApp({
-      targetUrl: 'https://authenticationtest.com/HTTPAuth/',
+      targetUrl: `${site.url}login`,
       basicAuthUsername: 'userbad',
       basicAuthPassword: 'passbad',
     })) as Page;
@@ -358,7 +361,7 @@ describe('Application launch', () => {
 
   test('basic auth without pre-providing', async () => {
     const mainWindow = (await spawnApp({
-      targetUrl: 'https://authenticationtest.com/HTTPAuth/',
+      targetUrl: `${site.url}login`,
     })) as Page;
     await mainWindow.waitForLoadState('load');
 
@@ -408,8 +411,6 @@ describe('Application launch', () => {
 
 describe('Features, with a page of our own', () => {
   jest.setTimeout(60000);
-  let server: http.Server;
-  let url: string;
   let app: ElectronApplication | undefined;
   const userData = getTempDir('user-data');
 
@@ -424,9 +425,14 @@ describe('Features, with a page of our own', () => {
       env: {
         ...(process.env as Record<string, string>),
         PLAYWRIGHT_TEST: '1',
-        PLAYWRIGHT_CONFIG: JSON.stringify({ targetUrl: url }),
+        ...(process.env.DEBUG_MAIN ? { VERBOSE: '1' } : {}),
+        PLAYWRIGHT_CONFIG: JSON.stringify({ targetUrl: site.url }),
       },
     });
+    if (process.env.DEBUG_MAIN) {
+      app.process().stdout?.on('data', (x: Buffer) => log.log(x.toString()));
+      app.process().stderr?.on('data', (x: Buffer) => log.log(x.toString()));
+    }
     const page = await app.firstWindow();
     await page.waitForSelector('#ready', { state: 'attached' });
     return page;
@@ -444,24 +450,9 @@ describe('Features, with a page of our own', () => {
     return value;
   };
 
-  beforeAll(async () => {
-    server = http.createServer((_request, response) => {
-      response.setHeader('Content-Type', 'text/html');
-      response.end(
-        '<title>Test</title><p>pear apple pear APPLE apple</p><i id="ready"></i>',
-      );
-    });
-    await new Promise<void>((resolve) => {
-      server.listen(0, '127.0.0.1', () => resolve());
-    });
-    url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
-  });
   afterEach(async () => {
     await app?.close();
     app = undefined;
-  });
-  afterAll(() => {
-    server.close();
   });
 
   test('the search field finds text, counts and closes', async () => {
@@ -530,14 +521,14 @@ describe('Features, with a page of our own', () => {
     // Our own setup has to be there too, or notifications and the like are missing
     await page.evaluate((to) => {
       window.open('about:blank', 'second')?.location.replace(to);
-    }, url);
+    }, site.url);
     expect(
       await until(
         () =>
           Promise.resolve(
             (app as ElectronApplication)
               .windows()
-              .filter((x) => x.url() === url).length,
+              .filter((x) => x.url() === site.url).length,
           ),
         (x) => x === 2,
       ),
