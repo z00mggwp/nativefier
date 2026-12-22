@@ -357,10 +357,15 @@ describe('Application launch', () => {
     expect(app.windows()).toHaveLength(2);
     expect(site.logins()).toBeLessThanOrEqual(3);
 
-    const documentText = await mainWindow.evaluate<string>(
-      'document.documentElement.innerText',
-    );
-    expect(documentText).not.toContain('Success');
+    // With the right one, the page opens
+    const loginWindow = app.windows().filter((x) => x !== mainWindow)[0];
+    await loginWindow.waitForLoadState('load');
+    await loginWindow.fill('#username-input', 'user');
+    await loginWindow.fill('#password-input', 'pass');
+    const loaded = mainWindow.waitForEvent('load');
+    await loginWindow.click('#submit-form-button', { noWaitAfter: true });
+    await loaded;
+    expect(await mainWindow.title()).toBe('Success');
   });
 
   test('basic auth without pre-providing', async () => {
