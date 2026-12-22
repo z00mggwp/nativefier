@@ -15,7 +15,14 @@ import {
   NativefierOptions,
   RawOptions,
 } from '../shared/src/options/model';
+import { startTestSite } from './testSite';
 import { parseJson } from './utils/parseUtils';
+
+let site: Awaited<ReturnType<typeof startTestSite>>;
+beforeAll(async () => {
+  site = await startTestSite();
+});
+afterAll(() => site.stop());
 
 async function checkApp(
   appRoot: string,
@@ -26,7 +33,7 @@ async function checkApp(
     expect(
       path.join(
         inputOptions.out,
-        `npm-${inputOptions.platform as string}-${arch}`,
+        `TestSite-${inputOptions.platform as string}-${arch}`,
       ),
     ).toBe(appRoot);
   }
@@ -34,7 +41,7 @@ async function checkApp(
   let relativeResourcesDir = 'resources';
 
   if (inputOptions.platform === 'darwin') {
-    relativeResourcesDir = path.join('npm.app', 'Contents', 'Resources');
+    relativeResourcesDir = path.join('TestSite.app', 'Contents', 'Resources');
   }
 
   const appPath = path.join(appRoot, relativeResourcesDir, 'app');
@@ -47,15 +54,15 @@ async function checkApp(
   expect(inputOptions.targetUrl).toBe(nativefierConfig?.targetUrl);
 
   // Test name inferring
-  expect(nativefierConfig?.name).toBe('npm');
+  expect(nativefierConfig?.name).toBe('TestSite');
 
   // Test icon writing
   const iconFile =
     inputOptions.platform === 'darwin'
       ? path.join('..', 'electron.icns')
       : inputOptions.platform === 'linux'
-      ? 'icon.png'
-      : 'icon.ico';
+        ? 'icon.png'
+        : 'icon.ico';
   const iconPath = path.join(appPath, iconFile);
   expect(fs.existsSync(iconPath)).toEqual(true);
   expect(fs.statSync(iconPath).size).toBeGreaterThan(1000);
@@ -118,7 +125,7 @@ describe('Nativefier', () => {
         out: tempDirectory,
         overwrite: true,
         platform,
-        targetUrl: 'https://npmjs.com/',
+        targetUrl: site.url,
       };
       const appPath = await buildNativefierApp(options);
       expect(appPath).not.toBeUndefined();
@@ -177,7 +184,7 @@ describe('Nativefier upgrade', () => {
         globalShortcuts: shortcuts,
         out: tempDirectory,
         overwrite: true,
-        targetUrl: 'https://npmjs.com/',
+        targetUrl: site.url,
         ...baseAppOptions,
       };
       const appPath = await buildNativefierApp(options);

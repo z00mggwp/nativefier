@@ -201,9 +201,9 @@ let currentBadgeCount = 0;
 const setDockBadge = isOSX()
   ? (count?: number | string, bounce = false): void => {
       if (count !== undefined) {
-        app.dock.setBadge(count.toString());
+        app.dock?.setBadge(count.toString());
         if (bounce && typeof count === 'number' && count > currentBadgeCount)
-          app.dock.bounce();
+          app.dock?.bounce();
         currentBadgeCount = typeof count === 'number' ? count : 0;
       }
     }
@@ -317,6 +317,8 @@ app.on('new-window-for-tab', (event: Event) => {
   }
 });
 
+const savedLoginSent = new Map<string, number>();
+
 app.on(
   'login',
   (
@@ -330,7 +332,14 @@ app.on(
     // for http authentication
     event.preventDefault();
 
-    if (appArgs.basicAuthUsername && appArgs.basicAuthPassword) {
+    // The server asks again at once when the saved name or password is wrong.
+    // Sending the same again would never end, so then the user is asked.
+    const now = Date.now();
+    const place = `${authInfo.host}:${authInfo.port} ${request.url}`;
+    const wasRefused = now - (savedLoginSent.get(place) ?? 0) < 10000;
+
+    if (appArgs.basicAuthUsername && appArgs.basicAuthPassword && !wasRefused) {
+      savedLoginSent.set(place, now);
       callback(appArgs.basicAuthUsername, appArgs.basicAuthPassword);
     } else {
       createLoginWindow(

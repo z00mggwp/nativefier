@@ -1,6 +1,17 @@
-Note: Nativefier is unmaintained, please see https://github.com/nativefier/nativefier/issues/1577.
-
 # Nativefier
+
+[![CI](https://github.com/z00mggwp/nativefier/actions/workflows/ci.yml/badge.svg)](https://github.com/z00mggwp/nativefier/actions/workflows/ci.yml)
+
+> The [original project](https://github.com/nativefier/nativefier) has been unmaintained since 2023, and its apps come with a browser from that time. This fork continues it:
+>
+> - **Electron 45** (Chrome 156) instead of Electron 25
+> - **Find in page** with Ctrl+F, and zoom with Ctrl and the mouse wheel
+> - Windows that a site opens empty and fills later work now, which many sign-in and print windows need
+> - The window opens **where you closed it**
+> - A PNG is enough as an icon for Windows, **without ImageMagick and without Wine**
+> - On Linux, `create-shortcut.sh` next to the app adds it to the application menu
+>
+> All old options still work. Old apps can be brought up to date with `nativefier --upgrade <path to the app>`.
 
 ![Example of Nativefier app in the macOS dock](.github/dock-screenshot.png)
 
@@ -31,38 +42,22 @@ Whatsapp Web ([HN thread](https://news.ycombinator.com/item?id=10930718)). Nativ
 
 ## Installation
 
-Install Nativefier globally with `npm install -g nativefier` . Requirements:
+This fork is not on npm (the package there is the old version). Install it from the release:
 
-- macOS 10.13+ / Windows / Linux
-- [Node.js](https://nodejs.org/) ≥ 16.9 and npm ≥ 7.10
+```bash
+npm install -g https://github.com/z00mggwp/nativefier/releases/latest/download/nativefier.tgz
+```
+
+Requirements:
+
+- macOS 12+ / Windows / Linux
+- [Node.js](https://nodejs.org/) ≥ 20.15
 
 Optional dependencies:
 
-- [ImageMagick](http://www.imagemagick.org/) or [GraphicsMagick](http://www.graphicsmagick.org/) to convert icons.
+- [ImageMagick](http://www.imagemagick.org/) or [GraphicsMagick](http://www.graphicsmagick.org/) to convert icons for macOS and Linux.
   Be sure `convert` + `identify` or `gm` are in your `$PATH`.
-- [Wine](https://www.winehq.org/) to build Windows apps from non-Windows platforms.
-  Be sure `wine` is in your `$PATH`.
 
-<details>
-  <summary>Or install with Docker (click to expand)</summary>
-
-  - Pull the image from [Docker Hub](https://hub.docker.com/r/nativefier/nativefier): `docker pull nativefier/nativefier`
-  - ... or build it yourself: `docker build -t local/nativefier .`
-    (in this case, replace `nativefier/` in the below examples with `local/`)
-
-  By default, `nativefier --help` will be executed.
-  To build e.g. a Gmail app into `~/nativefier-apps`,
-
-  ```bash
-  docker run --rm -v ~/nativefier-apps:/target/ nativefier/nativefier https://mail.google.com/ /target/
-  ```
-
-  You can pass Nativefier flags, and mount volumes to pass local files. E.g. to use an icon,
-
-  ```bash
-  docker run --rm -v ~/my-icons-folder/:/src -v $TARGET-PATH:/target nativefier/nativefier --icon /src/icon.png --name whatsApp -p linux -a x64 https://web.whatsapp.com/ /target/
-  ```
-</details>
 
 <details>
   <summary>Or install with Snap & AUR (click to expand)</summary>
@@ -88,12 +83,12 @@ to learn about command-line flags and configure your app.
 
 **See [CATALOG.md](CATALOG.md) for site-specific ideas & workarounds contributed by the community**.
 
-If this doesn’t help, go look at our [issue tracker](https://github.com/nativefier/nativefier/issues).
+If this doesn’t help, go look at our [issue tracker](https://github.com/z00mggwp/nativefier/issues).
 
 ## Development
 
-Help welcome on [bugs](https://github.com/nativefier/nativefier/issues?q=is%3Aopen+is%3Aissue+label%3Abug) and
-[feature requests](https://github.com/nativefier/nativefier/issues?q=is%3Aopen+is%3Aissue+label%3Afeature-request)!
+Help welcome on [bugs](https://github.com/z00mggwp/nativefier/issues?q=is%3Aopen+is%3Aissue+label%3Abug) and
+[feature requests](https://github.com/z00mggwp/nativefier/issues?q=is%3Aopen+is%3Aissue+label%3Afeature-request)!
 
 Docs: [Developer / build / hacking](HACKING.md), [API / flags](API.md),
 [Changelog](CHANGELOG.md).

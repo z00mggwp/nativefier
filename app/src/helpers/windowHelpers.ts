@@ -6,6 +6,7 @@ import {
   BrowserWindowConstructorOptions,
   Event,
   MessageBoxReturnValue,
+  WebContents,
   WebPreferences,
   OnResponseStartedListenerDetails,
 } from 'electron';
@@ -16,12 +17,29 @@ import { TrayValue, WindowOptions } from '../../../shared/src/options/model';
 import { randomUUID } from 'crypto';
 
 const ZOOM_INTERVAL = 0.1;
+// The limits of Chrome. Electron throws at 0 and below.
+const ZOOM_MIN = 0.25;
+const ZOOM_MAX = 5;
 
 export function adjustWindowZoom(adjustment: number): void {
   withFocusedWindow((focusedWindow: BrowserWindow) => {
-    focusedWindow.webContents.zoomFactor =
-      focusedWindow.webContents.zoomFactor + adjustment;
+    adjustZoom(focusedWindow.webContents, adjustment);
   });
+}
+
+export function adjustZoom(webContents: WebContents, adjustment: number): void {
+  const zoom = Math.round((webContents.zoomFactor + adjustment) * 100) / 100;
+  webContents.zoomFactor = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, zoom));
+}
+
+/** Ctrl + mouse wheel */
+export function zoomWithWheel(webContents: WebContents): void {
+  webContents.on('zoom-changed', (_event, direction) =>
+    adjustZoom(
+      webContents,
+      direction === 'in' ? ZOOM_INTERVAL : -ZOOM_INTERVAL,
+    ),
+  );
 }
 
 export function showNavigationBlockedMessage(
@@ -63,27 +81,6 @@ export async function clearCache(window: BrowserWindow): Promise<void> {
   const { session } = window.webContents;
   await session.clearStorageData();
   await session.clearCache();
-}
-
-export function createAboutBlankWindow(
-  options: WindowOptions,
-  setupWindow: (options: WindowOptions, window: BrowserWindow) => void,
-  parent?: BrowserWindow,
-): BrowserWindow {
-  const window = createNewWindow(
-    { ...options, show: false },
-    setupWindow,
-    'about:blank',
-    nativeTabsSupported() ? undefined : parent,
-  );
-  window.webContents.once('did-stop-loading', () => {
-    if (window.webContents.getURL() === 'about:blank') {
-      window.close();
-    } else {
-      window.show();
-    }
-  });
-  return window;
 }
 
 export function createNewTab(
@@ -153,7 +150,7 @@ export function getDefaultWindowOptions(
     autoHideMenuBar: options.autoHideMenuBar,
     fullscreenable: true,
     tabbingIdentifier: nativeTabsSupported()
-      ? options.tabbingIdentifier ?? randomUUID()
+      ? (options.tabbingIdentifier ?? randomUUID())
       : undefined,
     title: options.name,
     webPreferences: {
@@ -191,14 +188,14 @@ export function getDefaultWindowOptions(
 export function goBack(): void {
   log.debug('onGoBack');
   withFocusedWindow((focusedWindow) => {
-    focusedWindow.webContents.goBack();
+    focusedWindow.webContents.navigationHistory.goBack();
   });
 }
 
 export function goForward(): void {
   log.debug('onGoForward');
   withFocusedWindow((focusedWindow) => {
-    focusedWindow.webContents.goForward();
+    focusedWindow.webContents.navigationHistory.goForward();
   });
 }
 

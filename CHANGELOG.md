@@ -1,4 +1,25 @@
 
+53.0.0 / 2026-12-22
+===================
+  First version of the fork at https://github.com/z00mggwp/nativefier
+
+  **[BREAKING]**
+  * Electron 45.8.2 (Chrome 156). Node.js 20.15 or newer is needed
+
+  **New**
+  * Find in page with Ctrl+F (Cmd+F)
+  * Zoom with Ctrl and the mouse wheel
+  * The window opens where it was closed, unless `--x` or `--y` is given
+  * A PNG becomes a Windows icon without ImageMagick, on every system
+  * Windows apps built on Linux and macOS get their icon and name without Wine
+  * Linux apps come with `create-shortcut.sh`, for the application menu
+
+  **Fixed**
+  * Empty windows (`about:blank`) that a site fills later stay connected with the site
+  * A wrong `--basic-auth-password` was sent again and again without end. Now the app asks for another one
+  * Zooming out too far does not cause an error any more
+  * "Copy as Plain Text" uses what is selected, and not what was copied before
+
 52.0.0 / 2023-08-25
 ===================
   **[BREAKING]**

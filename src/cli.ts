@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import 'source-map-support/register';
 
-import electronPackager = require('electron-packager');
+import type * as electronPackager from '@electron/packager';
 import * as log from 'loglevel';
 import yargs from 'yargs';
 
@@ -25,9 +25,9 @@ import { parseJson } from './utils/parseUtils';
 // to have a *non*-promise type. Maybe that's wrong. If it is, this type should
 // be dropped, and extra async-ness should be added where needed.
 type YargsArgvSync<T> = {
-  [key in keyof yargs.Arguments<T> as
-    | key
-    | yargs.CamelCaseKey<key>]: yargs.Arguments<T>[key];
+  [
+    key in keyof yargs.Arguments<T> as key | yargs.CamelCaseKey<key>
+  ]: yargs.Arguments<T>[key];
 };
 
 export function initArgs(argv: string[]): yargs.Argv<RawOptions> {
@@ -604,7 +604,7 @@ export function parseArgs(args: yargs.Argv<RawOptions>): RawOptions {
     'file-download-options',
   ]) {
     if (parsed[arg] && typeof parsed[arg] === 'string') {
-      parsed[arg] = parseJson(parsed[arg] as string);
+      parsed[arg] = parseJson(parsed[arg]);
       // sets fileDownloadOptions and browserWindowOptions
       // as parsed object as they were still strings in `nativefier.json`
       // because only their snake-cased variants were being parsed above
@@ -675,7 +675,7 @@ if (require.main === module) {
     log.setLevel('trace');
     try {
       // eslint-disable-next-line @typescript-eslint/no-var-requires, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call
-      require('debug').enable('electron-packager');
+      require('debug').enable('@electron/packager');
     } catch (err: unknown) {
       log.debug(
         'Failed to enable electron-packager debug output. This should not happen,',

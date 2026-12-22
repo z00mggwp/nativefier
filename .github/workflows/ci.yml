@@ -1,81 +1,94 @@
-name: ci
-
+name: CI
 on:
   push:
-    branches:
-      - master
+    branches: [master]
+    tags: ['v*']
   pull_request:
-    branches:
-      - master
-
-# - Bumping the *minimum* required Node version? You must bump:
-#   1. package.json -> engines.node
-#   2. package.json -> devDependencies.@types/node
-#   3. tsconfig.json -> {target, lib}
-#   4. .github/workflows/ci.yml -> node-version
-# - Bumping the *maximum* tested Node version? You must bump also: publish.yml
+permissions:
+  contents: read
+env:
+  PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
 jobs:
-  lint:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Mac runners can take hours to start, so a release does not wait for them. The branch does
+        os: ${{ fromJSON(startsWith(github.ref, 'refs/tags/') && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest", "windows-latest", "macos-latest"]') }}
+        part: [unit, electron]
+    name: ${{ matrix.part }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: '**/npm-shrinkwrap.json'
+      - run: npm ci --no-fund # also builds, see "prepare"
+      - if: matrix.part == 'unit' && runner.os == 'Linux'
+        run: npm run lint
+      - if: matrix.part == 'unit'
+        run: npm run test:noplaywright
+      - if: matrix.part == 'electron' && runner.os == 'Linux'
+        run: xvfb-run -a npm run test:playwright -- --coverage=false
+      - if: matrix.part == 'electron' && runner.os != 'Linux'
+        run: npm run test:playwright -- --coverage=false
+
+  package:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v2
-      - name: Use Node.js 20
-        uses: actions/setup-node@v2
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
-          node-version: 20
-          cache: 'npm'
-          cache-dependency-path: |
-            npm-shrinkwrap.json
-            app/npm-shrinkwrap.json
-            package-lock.json
-            app/package-lock.json
-      - env:
-          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
-        run: npm ci --no-fund # Will also (via `prepare` hook): 1. install ./app, 2. build
-      - run: npm run lint
-  playwright:
-    runs-on: windows-latest # Doesn't work on headless ubuntu, and is slow on mac
-    steps:
-      - uses: actions/checkout@v2
-      - name: Use Node.js 20
-        uses: actions/setup-node@v2
+          node-version: 22
+      - run: npm ci --no-fund
+      - run: npm pack && mv nativefier-*.tgz nativefier.tgz && tar tzf nativefier.tgz | sort
+      - uses: actions/upload-artifact@v4
         with:
-          node-version: 20
-          cache: 'npm'
-          cache-dependency-path: |
-            npm-shrinkwrap.json
-            app/npm-shrinkwrap.json
-            package-lock.json
-            app/package-lock.json
-      - env:
-          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
-        run: npm ci --no-fund # Will also (via `prepare` hook): 1. install ./app, 2. build
-      - run: npm run test:playwright
-        timeout-minutes: 5
-        # Useful to debug PlayWright tests failing in CI
-        # env:
-        #   DEBUG: pw:browser*
-  tests:
+          name: package
+          path: nativefier.tgz
+
+  # What people do: install the package with the oldest Node.js, and build apps
+  install:
+    needs: package
     strategy:
+      fail-fast: false
       matrix:
-        node-version:
-          - '20'
-          - '16' # the oldest we require in package.json -> engines.node, to check we run on this minimum
-        platform: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.platform }}
+        # Mac runners can take hours to start, so a release does not wait for them. The branch does
+        os: ${{ fromJSON(startsWith(github.ref, 'refs/tags/') && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest", "windows-latest", "macos-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
     steps:
-      - uses: actions/checkout@v2
-      - name: Use Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v2
+      - uses: actions/checkout@v4
         with:
-          node-version: ${{ matrix.node-version }}
-          cache: 'npm'
-          cache-dependency-path: |
-            npm-shrinkwrap.json
-            app/npm-shrinkwrap.json
-            package-lock.json
-            app/package-lock.json
+          sparse-checkout: .github
+          path: source
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20.15.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: package
+      - run: npm install -g ./nativefier.tgz
+      - run: bash source/.github/try-package
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, install]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: package
       - env:
-          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
-        run: npm ci --no-fund # Will also (via `prepare` hook): 1. install ./app, 2. build
-      - run: npm run test:noplaywright
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf 'Install or update:\n\n```bash\nnpm install -g https://github.com/%s/releases/download/%s/nativefier.tgz\n```\n\nSee the [changes](https://github.com/%s/blob/master/CHANGELOG.md).\n' "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY" > notes.md
+          gh release create "$GITHUB_REF_NAME" nativefier.tgz --repo "$GITHUB_REPOSITORY" --title "Nativefier ${GITHUB_REF_NAME#v}" --notes-file notes.md

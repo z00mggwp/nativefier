@@ -1,4 +1,4 @@
-import { once } from 'events';
+import { EventEmitter, once } from 'events';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -12,7 +12,14 @@ import {
 } from 'playwright';
 
 import { getTempDir, isLinux } from './helpers/helpers';
+import { startTestSite } from './testSite';
 import { NativefierOptions } from '../shared/src/options/model';
+
+let site: Awaited<ReturnType<typeof startTestSite>>;
+beforeAll(async () => {
+  site = await startTestSite();
+});
+afterAll(() => site.stop());
 
 const INJECT_DIR = path.join(__dirname, '..', 'app', 'inject');
 
@@ -35,9 +42,10 @@ describe('Application launch', () => {
   let appClosed = true;
 
   const appMainJSPath = path.join(__dirname, '..', 'app', 'lib', 'main.js');
-  const DEFAULT_CONFIG: NativefierOptions = {
-    targetUrl: 'https://npmjs.com',
-  };
+  let DEFAULT_CONFIG: NativefierOptions;
+  beforeAll(() => {
+    DEFAULT_CONFIG = { targetUrl: site.url };
+  });
 
   const logFileDir = getTempDir('playwright');
 
@@ -77,6 +85,7 @@ describe('Application launch', () => {
         ? ['--no-sandbox', '--disable-setuid-sandbox', appMainJSPath]
         : [appMainJSPath],
       env: {
+        ...(process.env as Record<string, string>),
         LOG_FILE_DIR: logFileDir,
         PLAYWRIGHT_TEST: '1',
         PLAYWRIGHT_CONFIG: JSON.stringify({
@@ -148,7 +157,7 @@ describe('Application launch', () => {
     const mainWindow = (await spawnApp()) as Page;
     await mainWindow.waitForLoadState('domcontentloaded');
     expect(app.windows()).toHaveLength(1);
-    expect(await mainWindow.title()).toBe('npm');
+    expect(await mainWindow.title()).toBe('TestSite');
   });
 
   test('can inject some CSS', async () => {
@@ -164,7 +173,7 @@ describe('Application launch', () => {
     );
     expect(headerStyle.backgroundColor).toBe(fuschia);
 
-    await mainWindow.click('#nav-pricing-link');
+    await mainWindow.click('#internal');
     await mainWindow.waitForLoadState('domcontentloaded');
     const headerStylePostNavigate = await mainWindow.$eval('header', (el) =>
       window.getComputedStyle(el),
@@ -184,7 +193,7 @@ describe('Application launch', () => {
       true,
     )) as Page;
     const [dialogPromise] = (await once(
-      mainWindow,
+      mainWindow as unknown as EventEmitter,
       'dialog',
     )) as unknown as Promise<Dialog>[];
     // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
@@ -196,7 +205,7 @@ describe('Application launch', () => {
   test('can open internal links', async () => {
     const mainWindow = (await spawnApp()) as Page;
     await mainWindow.waitForLoadState('domcontentloaded');
-    await mainWindow.click('#nav-pricing-link');
+    await mainWindow.click('#internal');
     await mainWindow.waitForLoadState('domcontentloaded');
     expect(app.windows()).toHaveLength(1);
   });
@@ -219,17 +228,13 @@ describe('Application launch', () => {
     });
 
     // Click, but don't await it - Playwright waits for stuff that does not happen when Electron does openExternal.
-    mainWindow
-      .click('#footer > div:nth-child(2) > ul > li:nth-child(2) > a')
-      .catch((err: unknown) => {
-        expect(err).toBeUndefined();
-      });
+    mainWindow.click('#external').catch((err: unknown) => {
+      expect(err).toBeUndefined();
+    });
 
     // Go pull out our value returned by our hacky global promise
     const openExternalUrl = await app.evaluate('process.openExternalPromise');
-    expect(openExternalUrl).not.toBe('https://www.npmjs.com/');
-
-    expect(openExternalUrl).not.toBe(DEFAULT_CONFIG.targetUrl);
+    expect(openExternalUrl).toBe('https://example.com/outside');
   });
 
   // Currently disabled. Playwright doesn't seem to support app keypress events for menu shortcuts.
@@ -277,7 +282,7 @@ describe('Application launch', () => {
     await mainWindow.waitForLoadState('domcontentloaded');
 
     await Promise.all([
-      mainWindow.click('#nav-pricing-link'),
+      mainWindow.click('#internal'),
       mainWindow.waitForNavigation({ waitUntil: 'domcontentloaded' }),
     ]);
 
@@ -322,7 +327,7 @@ describe('Application launch', () => {
 
   test('basic auth', async () => {
     const mainWindow = (await spawnApp({
-      targetUrl: 'https://authenticationtest.com/HTTPAuth/',
+      targetUrl: `${site.url}login`,
       basicAuthUsername: 'user',
       basicAuthPassword: 'pass',
     })) as Page;
@@ -339,24 +344,33 @@ describe('Application launch', () => {
 
   test('basic auth - bad login', async () => {
     const mainWindow = (await spawnApp({
-      targetUrl: 'https://authenticationtest.com/HTTPAuth/',
+      targetUrl: `${site.url}login`,
       basicAuthUsername: 'userbad',
       basicAuthPassword: 'passbad',
     })) as Page;
-    await mainWindow.waitForLoadState('networkidle');
 
-    const documentText = await mainWindow.evaluate<string>(
-      'document.documentElement.innerText',
-    );
+    // The saved password is refused, so the app has to ask for another one
+    const deadline = Date.now() + 10000;
+    while (app.windows().length < 2 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    expect(app.windows()).toHaveLength(2);
+    expect(site.logins()).toBeLessThanOrEqual(3);
 
-    expect(documentText).not.toContain('Success');
-
-    expect(documentText).toContain('Failure');
+    // With the right one, the page opens
+    const loginWindow = app.windows().filter((x) => x !== mainWindow)[0];
+    await loginWindow.waitForLoadState('load');
+    await loginWindow.fill('#username-input', 'user');
+    await loginWindow.fill('#password-input', 'pass');
+    const loaded = mainWindow.waitForEvent('load');
+    await loginWindow.click('#submit-form-button', { noWaitAfter: true });
+    await loaded;
+    expect(await mainWindow.title()).toBe('Success');
   });
 
   test('basic auth without pre-providing', async () => {
     const mainWindow = (await spawnApp({
-      targetUrl: 'https://authenticationtest.com/HTTPAuth/',
+      targetUrl: `${site.url}login`,
     })) as Page;
     await mainWindow.waitForLoadState('load');
 
@@ -401,6 +415,169 @@ describe('Application launch', () => {
     expect(documentText).toContain('Success');
 
     expect(documentText).not.toContain('Failure');
+  });
+});
+
+describe('Features, with a page of our own', () => {
+  jest.setTimeout(60000);
+  let app: ElectronApplication | undefined;
+  const userData = getTempDir('user-data');
+
+  const start = async (): Promise<Page> => {
+    const main = path.join(__dirname, '..', 'app', 'lib', 'main.js');
+    app = await _electron.launch({
+      args: [
+        ...(isLinux() ? ['--no-sandbox'] : []),
+        `--user-data-dir=${userData}`,
+        main,
+      ],
+      env: {
+        ...(process.env as Record<string, string>),
+        PLAYWRIGHT_TEST: '1',
+        ...(process.env.DEBUG_MAIN ? { VERBOSE: '1' } : {}),
+        PLAYWRIGHT_CONFIG: JSON.stringify({ targetUrl: site.url }),
+      },
+    });
+    if (process.env.DEBUG_MAIN) {
+      app.process().stdout?.on('data', (x: Buffer) => log.log(x.toString()));
+      app.process().stderr?.on('data', (x: Buffer) => log.log(x.toString()));
+    }
+    const page = await app.firstWindow();
+    await page.waitForSelector('#ready', { state: 'attached' });
+    return page;
+  };
+
+  const until = async <T>(
+    read: () => Promise<T>,
+    good: (value: T) => boolean,
+  ): Promise<T> => {
+    let value = await read();
+    for (let i = 0; i < 50 && !good(value); i++) {
+      await sleep(100);
+      value = await read();
+    }
+    return value;
+  };
+
+  afterEach(async () => {
+    await app?.close();
+    app = undefined;
+  });
+
+  test('the search field finds text, counts and closes', async () => {
+    await start();
+    const open = (): Promise<void> =>
+      (app as ElectronApplication).evaluate(({ BrowserWindow, Menu }) => {
+        const edit =
+          Menu.getApplicationMenu()?.items[
+            process.platform === 'darwin' ? 1 : 0
+          ];
+        const find = edit?.submenu?.items.find((x) => x.label === 'Find...');
+        find?.click({}, BrowserWindow.getAllWindows()[0]);
+      });
+    const inBar = (code: string): Promise<string> =>
+      (app as ElectronApplication).evaluate(async ({ webContents }, script) => {
+        const bar = webContents
+          .getAllWebContents()
+          .find((x) => x.getURL().endsWith('/find.html'));
+        return bar ? String(await bar.executeJavaScript(script)) : 'no bar';
+      }, code);
+    const count = 'document.getElementById("count").textContent';
+
+    await open();
+    await until(
+      () => inBar('document.readyState'),
+      (x) => x === 'complete',
+    );
+    await inBar(
+      'text.value = "apple"; text.dispatchEvent(new Event("input")); 1',
+    );
+    expect(
+      await until(
+        () => inBar(count),
+        (x) => x === '1/3',
+      ),
+    ).toBe('1/3');
+    await inBar('document.getElementById("next").click(); 1');
+    expect(
+      await until(
+        () => inBar(count),
+        (x) => x === '2/3',
+      ),
+    ).toBe('2/3');
+    await inBar('document.getElementById("close").click(); 1').catch(
+      () => undefined, // it may be gone before it can answer
+    );
+    expect(
+      await until(
+        () => inBar('1'),
+        (x) => x === 'no bar',
+      ),
+    ).toBe('no bar');
+  });
+
+  test('a page can fill the empty window that it opens', async () => {
+    const page = await start();
+    const popup = (app as ElectronApplication).waitForEvent('window');
+    const opened = await page.evaluate(() => {
+      const child = window.open('about:blank');
+      child?.document.write('<b id="filled">hello</b>');
+      return child !== null;
+    });
+    expect(opened).toBe(true);
+    const window2 = await popup;
+    expect(await window2.textContent('#filled')).toBe('hello');
+    // Our own setup has to be there too, or notifications and the like are missing
+    await page.evaluate((to) => {
+      window.open('about:blank', 'second')?.location.replace(to);
+    }, site.url);
+    expect(
+      await until(
+        () =>
+          Promise.resolve(
+            (app as ElectronApplication)
+              .windows()
+              .filter((x) => x.url() === site.url).length,
+          ),
+        (x) => x === 2,
+      ),
+    ).toBe(2);
+  });
+
+  test('the mouse wheel zooms, and never down to nothing', async () => {
+    await start();
+    const zoom = await (app as ElectronApplication).evaluate(
+      ({ BrowserWindow }) => {
+        const contents = BrowserWindow.getAllWindows()[0].webContents;
+        const seen = [];
+        contents.emit('zoom-changed', {}, 'in');
+        seen.push(contents.zoomFactor);
+        for (let i = 0; i < 30; i++) {
+          contents.emit('zoom-changed', {}, 'out');
+        }
+        seen.push(contents.zoomFactor);
+        return seen;
+      },
+    );
+    expect(zoom[0]).toBeCloseTo(1.1);
+    expect(zoom[1]).toBeCloseTo(0.25);
+  });
+
+  test('the window opens where it was closed', async () => {
+    await start();
+    const wanted = { x: 90, y: 70, width: 700, height: 500 };
+    await (app as ElectronApplication).evaluate(({ BrowserWindow }, bounds) => {
+      BrowserWindow.getAllWindows()[0].setBounds(bounds);
+    }, wanted);
+    await sleep(500);
+    await app?.close();
+    await start();
+    const bounds = await (app as ElectronApplication).evaluate(
+      ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getBounds(),
+    );
+    expect(Math.abs(bounds.x - wanted.x)).toBeLessThan(3);
+    expect(Math.abs(bounds.y - wanted.y)).toBeLessThan(3);
+    expect(bounds.width).toBe(wanted.width);
   });
 });
 

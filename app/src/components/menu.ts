@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import path from 'path';
 
 import {
+  BaseWindow,
   BrowserWindow,
   clipboard,
   Menu,
@@ -21,6 +22,7 @@ import {
   zoomOut,
   zoomReset,
 } from '../helpers/windowHelpers';
+import { openFindBar } from './findBar';
 import { OutputOptions } from '../../../shared/src/options/model';
 
 type BookmarksLink = {
@@ -40,6 +42,18 @@ type BookmarksMenuConfig = {
   menuLabel: string;
   bookmarks: BookmarkConfig[];
 };
+
+function asBrowserWindow(window?: BaseWindow): BrowserWindow | undefined {
+  return window instanceof BrowserWindow ? window : undefined;
+}
+
+async function copyAsPlainText(window: BrowserWindow): Promise<void> {
+  window.webContents.copy();
+  // Copying happens in the process of the page, and there is no event for it
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  // Reading only the text strips down the formatting
+  await clipboard.writeText(cleanupPlainText(await clipboard.readText()));
+}
 
 export function createMenu(
   options: OutputOptions,
@@ -97,16 +111,20 @@ export function generateMenu(
       {
         label: 'Copy as Plain Text',
         accelerator: 'CmdOrCtrl+Shift+C',
-        click: (): void => {
-          // We use clipboard.readText to strip down formatting
-          const text = clipboard.readText('selection');
-          clipboard.writeText(cleanupPlainText(text), 'clipboard');
+        click: (item: MenuItem, window: BaseWindow | undefined): void => {
+          copyAsPlainText(asBrowserWindow(window) ?? mainWindow).catch(
+            (err: unknown) => log.error('copyAsPlainText ERROR', err),
+          );
         },
       },
       {
         label: 'Copy Current URL',
         accelerator: 'CmdOrCtrl+L',
-        click: (): void => clipboard.writeText(getCurrentURL()),
+        click: (): void => {
+          Promise.resolve(clipboard.writeText(getCurrentURL())).catch(
+            (err: unknown) => log.error('Copy Current URL ERROR', err),
+          );
+        },
       },
       {
         label: 'Paste',
@@ -127,11 +145,21 @@ export function generateMenu(
         role: 'selectAll',
       },
       {
+        type: 'separator',
+      },
+      {
+        label: 'Find...',
+        accelerator: 'CmdOrCtrl+F',
+        click: (item: MenuItem, window: BaseWindow | undefined): void =>
+          openFindBar(asBrowserWindow(window) ?? mainWindow),
+      },
+      {
+        type: 'separator',
+      },
+      {
         label: 'Clear App Data',
-        click: (
-          item: MenuItem,
-          focusedWindow: BrowserWindow | undefined,
-        ): void => {
+        click: (item: MenuItem, window: BaseWindow | undefined): void => {
+          let focusedWindow = asBrowserWindow(window);
           log.debug('Clear App Data.click', {
             item,
             focusedWindow,
@@ -187,10 +215,8 @@ export function generateMenu(
         accelerator: isOSX() ? 'Ctrl+Cmd+F' : 'F11',
         enabled: mainWindow.isFullScreenable() || isOSX(),
         visible: mainWindow.isFullScreenable() || isOSX(),
-        click: (
-          item: MenuItem,
-          focusedWindow: BrowserWindow | undefined,
-        ): void => {
+        click: (item: MenuItem, window: BaseWindow | undefined): void => {
+          let focusedWindow = asBrowserWindow(window);
           log.debug('Toggle Full Screen.click()', {
             item,
             focusedWindow,
@@ -256,7 +282,8 @@ export function generateMenu(
       {
         label: 'Toggle Developer Tools',
         accelerator: isOSX() ? 'Alt+Cmd+I' : 'Ctrl+Shift+I',
-        click: (item: MenuItem, focusedWindow: BrowserWindow | undefined) => {
+        click: (item: MenuItem, window: BaseWindow | undefined) => {
+          let focusedWindow = asBrowserWindow(window);
           log.debug('Toggle Developer Tools.click()', { item, focusedWindow });
           if (!focusedWindow) {
             focusedWindow = mainWindow;
@@ -291,7 +318,7 @@ export function generateMenu(
       {
         label: `Built with Nativefier v${nativefierVersion}`,
         click: (): void => {
-          openExternal('https://github.com/nativefier/nativefier').catch(
+          openExternal('https://github.com/z00mggwp/nativefier').catch(
             (err: unknown): void =>
               log.error(
                 'Built with Nativefier v${nativefierVersion}.click ERROR',
@@ -303,7 +330,7 @@ export function generateMenu(
       {
         label: 'Report an Issue',
         click: (): void => {
-          openExternal('https://github.com/nativefier/nativefier/issues').catch(
+          openExternal('https://github.com/z00mggwp/nativefier/issues').catch(
             (err: unknown): void =>
               log.error('Report an Issue.click ERROR', err),
           );

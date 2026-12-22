@@ -71,8 +71,9 @@ export async function createMainWindow(
     minHeight: options.minHeight,
     maxWidth: options.maxWidth,
     maxHeight: options.maxHeight,
-    x: options.x,
-    y: options.y,
+    // Unless a fixed place was asked for: where it was the last time
+    x: options.x ?? mainWindowState.x,
+    y: options.y ?? mainWindowState.y,
     autoHideMenuBar: !options.showMenuBar,
     icon: getAppIcon(),
     fullscreen: options.fullScreen,
@@ -121,12 +122,7 @@ export async function createMainWindow(
   // Note it is important to add these handlers only to the *main* window,
   // else we run into weird behavior like opening tabs twice
   mainWindow.webContents.setWindowOpenHandler((details: HandlerDetails) => {
-    return onNewWindow(
-      windowOptions,
-      setupNativefierWindow,
-      details,
-      mainWindow,
-    );
+    return onNewWindow(windowOptions, setupNativefierWindow, details);
   });
   mainWindow.on('new-window-for-tab', (event?: Event<{ url?: string }>) => {
     log.debug('mainWindow.new-window-for-tab', { event });
@@ -189,7 +185,7 @@ function setupCloseEvent(options: OutputOptions, window: BrowserWindow): void {
         window.moveTabToNewWindow();
       }
       window.setFullScreen(false);
-      window.once('leave-full-screen', (event: Event) =>
+      window.once('leave-full-screen', () =>
         hideWindow(
           window,
           event,
