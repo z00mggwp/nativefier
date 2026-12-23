@@ -1,3 +1,5 @@
+> **Note:** This fork is no longer actively maintained. The code and releases stay available.
+
 # Nativefier
 
 [![CI](https://github.com/z00mggwp/nativefier/actions/workflows/ci.yml/badge.svg)](https://github.com/z00mggwp/nativefier/actions/workflows/ci.yml)
